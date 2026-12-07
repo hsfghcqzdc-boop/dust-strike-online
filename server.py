@@ -128,6 +128,22 @@ async def socket(request):
                 if r['phase'] in ('live','end'): p['alive']=False; p['hp']=0
                 r['players'][p['id']]=p; await ws.send_json({'type':'joined','code':code,'id':p['id'],'team':t}); continue
             if p is None: continue
+            if kind=='change_team':
+                t=m.get('team')
+                if type(t) is not int or t not in (0,1):
+                    await ws.send_json({'type':'team_error','message':'Выбери CT или T.'}); continue
+                if t==p['team']:
+                    await ws.send_json({'type':'team_changed','team':t,'message':'Ты уже в этой команде.'}); continue
+                slots={q['slot'] for q in r['players'].values() if q['team']==t}
+                if len(slots)>=5:
+                    await ws.send_json({'type':'team_error','message':'Команда заполнена. Выбери другую.'}); continue
+                p['team']=t; p['slot']=next(i for i in range(5) if i not in slots); reset_player(p)
+                if r['phase'] in ('live','end'):
+                    p['alive']=False; p['hp']=0
+                    note='Команда изменена. Вступишь в бой в следующем раунде.'
+                else:
+                    note='Команда изменена. Ожидаем начала матча.'
+                await ws.send_json({'type':'team_changed','team':t,'message':note}); continue
             if kind=='input':
                 p['inp']={k:m.get(k) for k in ('x','z','aim','fire')}; p['stamp']=n; p['ack']=int(num(m.get('seq'),0,1e9)); p['a']=num(m.get('a'),-math.pi,math.pi,p['a']); p['pitch']=num(m.get('pitch'),-1.25,1.25,p['pitch']); p['tap']|=m.get('tap') is True; p['jump']|=m.get('jump') is True
                 g=int(num(m.get('gun'),0,4,p['gun']))
@@ -141,6 +157,6 @@ async def socket(request):
             if not r['players']: ROOMS.pop(r['code'],None)
     return ws
 
-async def index(request): return web.FileResponse(BASE/'index.html')
+async def index(request): return web.FileResponse(BASE/'index.html', headers={'Cache-Control':'no-cache, must-revalidate'})
 app=web.Application(); app.router.add_get('/',index); app.router.add_get('/index.html',index); app.router.add_get('/ws',socket); app.cleanup_ctx.append(simulation)
 if __name__=='__main__': web.run_app(app,host='0.0.0.0',port=int(os.environ.get('PORT','8080')))
